@@ -1256,31 +1256,77 @@ def LoadRecoveryFSTab(read_helper, fstab_version, recovery_fstab_path):
   return d
 
 
+def _ListInputFileNames(input_file):
+  if isinstance(input_file, zipfile.ZipFile):
+    return input_file.namelist()
+  elif zipfile.is_zipfile(input_file):
+    with zipfile.ZipFile(input_file, "r", allowZip64=True) as zfp:
+      return zfp.namelist()
+  else:
+    if not os.path.isdir(input_file):
+      raise ValueError(
+          "Invalid input_file, accepted inputs are ZipFile object, path to "
+          ".zip file on disk, or path to extracted directory. Actual: " +
+          input_file)
+    names = []
+    for root, _, files in os.walk(input_file):
+      for f in files:
+        rel = os.path.relpath(os.path.join(root, f), input_file)
+        names.append(rel.replace(os.sep, "/"))
+    return names
+
+
+def _FindGenericFstab(input_file, read_helper, fstab_version, ramdisk_prefix):
+  candidates = [
+      name for name in _ListInputFileNames(input_file)
+      if name.startswith(ramdisk_prefix) and
+      os.path.basename(name).startswith("fstab.")
+  ]
+  if not candidates:
+    return None
+
+  candidates.sort(key=lambda name: name.count("/"))
+  fstab_path = candidates[0]
+  return LoadRecoveryFSTab(read_helper, fstab_version, fstab_path)
+
+
 def _FindAndLoadRecoveryFstab(info_dict, input_file, read_helper):
-  """Finds the path to recovery fstab and loads its contents."""
-  # recovery fstab is only meaningful when installing an update via recovery
-  # (i.e. non-A/B OTA). Skip loading fstab if device used A/B OTA.
   if info_dict.get('ab_update') == 'true' and \
      info_dict.get("allow_non_ab") != "true":
     return None
 
-  # We changed recovery.fstab path in Q, from ../RAMDISK/etc/recovery.fstab to
-  # ../RAMDISK/system/etc/recovery.fstab. This function has to handle both
-  # cases, since it may load the info_dict from an old build (e.g. when
-  # generating incremental OTAs from that build).
   if info_dict.get('no_recovery') != 'true':
-    recovery_fstab_path = 'RECOVERY/RAMDISK/system/etc/recovery.fstab'
+    ramdisk_prefix = 'RECOVERY/RAMDISK/'
+    recovery_fstab_path = ramdisk_prefix + 'system/etc/recovery.fstab'
     if not DoesInputFileContain(input_file, recovery_fstab_path):
-      recovery_fstab_path = 'RECOVERY/RAMDISK/etc/recovery.fstab'
-    return LoadRecoveryFSTab(
-        read_helper, info_dict['fstab_version'], recovery_fstab_path)
+      recovery_fstab_path = ramdisk_prefix + 'etc/recovery.fstab'
+    if DoesInputFileContain(input_file, recovery_fstab_path):
+      return LoadRecoveryFSTab(
+          read_helper, info_dict['fstab_version'], recovery_fstab_path)
+    return _FindGenericFstab(
+        input_file, read_helper, info_dict['fstab_version'], ramdisk_prefix)
 
   if info_dict.get('recovery_as_boot') == 'true':
-    recovery_fstab_path = 'BOOT/RAMDISK/system/etc/recovery.fstab'
+    ramdisk_prefix = 'BOOT/RAMDISK/'
+    recovery_fstab_path = ramdisk_prefix + 'system/etc/recovery.fstab'
     if not DoesInputFileContain(input_file, recovery_fstab_path):
-      recovery_fstab_path = 'BOOT/RAMDISK/etc/recovery.fstab'
-    return LoadRecoveryFSTab(
-        read_helper, info_dict['fstab_version'], recovery_fstab_path)
+      recovery_fstab_path = ramdisk_prefix + 'etc/recovery.fstab'
+    if DoesInputFileContain(input_file, recovery_fstab_path):
+      return LoadRecoveryFSTab(
+          read_helper, info_dict['fstab_version'], recovery_fstab_path)
+    return _FindGenericFstab(
+        input_file, read_helper, info_dict['fstab_version'], ramdisk_prefix)
+
+  if info_dict.get('recovery_resources_in_vendor_boot') == 'true':
+    ramdisk_prefix = 'VENDOR_BOOT/RAMDISK/'
+    recovery_fstab_path = ramdisk_prefix + 'system/etc/recovery.fstab'
+    if not DoesInputFileContain(input_file, recovery_fstab_path):
+      recovery_fstab_path = ramdisk_prefix + 'etc/recovery.fstab'
+    if DoesInputFileContain(input_file, recovery_fstab_path):
+      return LoadRecoveryFSTab(
+          read_helper, info_dict['fstab_version'], recovery_fstab_path)
+    return _FindGenericFstab(
+        input_file, read_helper, info_dict['fstab_version'], ramdisk_prefix)
 
   return None
 
