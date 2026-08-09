@@ -149,7 +149,8 @@ def WriteFullOTAPackage(input_zip, output_file):
       metadata=metadata,
       info_dict=OPTIONS.info_dict)
 
-  assert HasRecoveryPatch(input_zip, info_dict=OPTIONS.info_dict)
+  assert (OPTIONS.info_dict.get("no_recovery_partition") == "true" or
+          HasRecoveryPatch(input_zip, info_dict=OPTIONS.info_dict))
 
   # Assertions (e.g. downgrade check, device properties check).
   #ts = target_info.GetBuildProp("ro.build.date.utc")
@@ -184,10 +185,20 @@ def WriteFullOTAPackage(input_zip, output_file):
   #    complete script normally
   #    (allow recovery to mark itself finished and reboot)
 
-  recovery_img = common.GetBootableImage("recovery.img", "recovery.img",
-                                         OPTIONS.input_tmp, "RECOVERY")
-  common.CheckSize(recovery_img.data, "recovery.img", target_info)
-  common.ZipWriteStr(output_zip, "recovery.img", recovery_img.data)
+  no_recovery_partition = (
+      OPTIONS.info_dict.get("no_recovery_partition") == "true")
+
+  if OPTIONS.two_step and no_recovery_partition:
+    raise common.ExternalError(
+        "--two_step is not supported on devices without a dedicated "
+        "recovery partition")
+
+  recovery_img = None
+  if not no_recovery_partition:
+    recovery_img = common.GetBootableImage("recovery.img", "recovery.img",
+                                           OPTIONS.input_tmp, "RECOVERY")
+    common.CheckSize(recovery_img.data, "recovery.img", target_info)
+    common.ZipWriteStr(output_zip, "recovery.img", recovery_img.data)
   if OPTIONS.two_step:
     if not target_info.get("multistage_support"):
       assert False, "two-step packages not supported by this build"
@@ -398,6 +409,12 @@ def WriteBlockIncrementalOTAPackage(target_zip, source_zip, output_file):
   #    complete script normally
   #    (allow recovery to mark itself finished and reboot)
 
+  if (OPTIONS.two_step and
+      source_info.get("no_recovery_partition") == "true"):
+    raise common.ExternalError(
+        "--two_step is not supported on devices without a dedicated "
+        "recovery partition")
+
   if OPTIONS.two_step:
     if not source_info.get("multistage_support"):
       assert False, "two-step packages not supported by this build"
@@ -574,7 +591,8 @@ endif;
 def GenerateNonAbOtaPackage(target_file, output_file, source_file=None):
   """Generates a non-A/B OTA package."""
   # Check the loaded info dicts first.
-  if OPTIONS.info_dict.get("no_recovery") == "true":
+  if (OPTIONS.info_dict.get("no_recovery") == "true" and
+      OPTIONS.info_dict.get("no_recovery_partition") != "true"):
     raise common.ExternalError(
         "--- target build has specified no recovery ---")
 
